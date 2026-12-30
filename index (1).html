@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فاحص الأسعار</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#14231c;--tag:#ffd83d}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#14231c;--fg:#fff}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;text-align:center}
+h1{font-size:1.3rem}
+#reader{max-width:420px;margin:auto}
+#result{max-width:420px;margin:16px auto;padding:20px;border-radius:8px;background:var(--tag);color:#14231c;font-size:1.3rem}
+#price{font-size:2.6rem;font-weight:800}
+button{font:inherit;padding:12px 24px;margin-top:8px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>وجّه الكاميرا إلى الباركود</h1>
+<div id="reader"></div>
+<div id="result" hidden aria-live="polite"><div id="name"></div><div id="price"></div></div>
+<button id="again" hidden>امسح منتجاً آخر</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbw7Q-36qYeJ8a58uamdTD_icIRNumznAOPXELV3B0Gdep-GcVSgtkRToqvaFEuhfr9TYQ/exec';
+const $ = id => document.getElementById(id);
+const scanner = new Html5Qrcode('reader');
+
+function start() {
+  $('result').hidden = $('again').hidden = true;
+  scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 160 } }, onScan)
+    .catch(() => show('تعذّر تشغيل الكاميرا. اسمح باستخدامها ثم أعد تحميل الصفحة.'));
+}
+
+function show(name, price = '') {
+  $('name').textContent = name;
+  $('price').textContent = price;
+  $('result').hidden = false;
+}
+
+async function onScan(code) {
+  await scanner.stop();
+  show('جارٍ البحث…');
+  try {
+    const d = await (await fetch(API + '?code=' + encodeURIComponent(code))).json();
+    if (d.error) throw new Error(d.error);
+    d.found ? show(d.name, d.price) : show('المنتج غير موجود');
+  } catch {
+    show('حدث خطأ. حاول مرة أخرى.');
+  }
+  $('again').hidden = false;
+}
+
+$('again').onclick = start;
+start();
+</script>
+</body>
+</html>
