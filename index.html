@@ -20,17 +20,39 @@ button{font:inherit;padding:12px 24px;margin-top:8px}
 <h1>وجّه الكاميرا إلى الباركود</h1>
 <div id="reader"></div>
 <div id="result" hidden aria-live="polite"><div id="name"></div><div id="price"></div></div>
+<button id="switch" hidden>بدّل الكاميرا</button>
 <button id="again" hidden>امسح منتجاً آخر</button>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
 <script>
 const API = 'https://script.google.com/macros/s/AKfycbw7Q-36qYeJ8a58uamdTD_icIRNumznAOPXELV3B0Gdep-GcVSgtkRToqvaFEuhfr9TYQ/exec';
 const $ = id => document.getElementById(id);
-const scanner = new Html5Qrcode('reader');
+const scanner = new Html5Qrcode('reader', { experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+let cams = [], cam = 0;
 
-function start() {
+async function findCameras() {
+  const all = await Html5Qrcode.getCameras();
+  const back = all.filter(c => /back|rear|environment/i.test(c.label));
+  cams = back.length ? back : all;
+  let saved;
+  try { saved = localStorage.getItem('cam'); } catch {}
+  let i = cams.findIndex(c => c.id === saved);
+  if (i < 0) i = cams.findIndex(c => /camera2? 0,/i.test(c.label));
+  cam = Math.max(i, 0);
+}
+
+async function start() {
   $('result').hidden = $('again').hidden = true;
-  scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 160 } }, onScan)
-    .catch(() => show('تعذّر تشغيل الكاميرا. اسمح باستخدامها ثم أعد تحميل الصفحة.'));
+  try {
+    if (!cams.length) await findCameras();
+    const video = { width: { ideal: 1280 }, height: { ideal: 720 } };
+    if (cams[cam]) video.deviceId = { exact: cams[cam].id };
+    else video.facingMode = 'environment';
+    await scanner.start({ facingMode: 'environment' },
+      { fps: 15, qrbox: { width: 280, height: 160 }, videoConstraints: video }, onScan);
+    $('switch').hidden = cams.length < 2;
+  } catch {
+    show('تعذّر تشغيل الكاميرا. اسمح باستخدامها ثم أعد تحميل الصفحة.');
+  }
 }
 
 function show(name, price = '') {
@@ -39,22 +61,33 @@ function show(name, price = '') {
   $('result').hidden = false;
 }
 
+let busy = false;
 async function onScan(code) {
+  if (busy) return;
+  busy = true;
+  $('switch').hidden = true;
   await scanner.stop();
   show('جارٍ البحث…');
   try {
     const d = await (await fetch(API + '?code=' + encodeURIComponent(code))).json();
     if (d.error) throw new Error(d.error);
-    d.found ? show(d.name, d.price) : show('المنتج غير موجود');
+    d.found ? show(d.name, d.price) : show('المنتج غير موجود', code);
   } catch {
     show('حدث خطأ. حاول مرة أخرى.');
   }
   $('again').hidden = false;
+  busy = false;
 }
 
 $('again').onclick = start;
+$('switch').onclick = async () => {
+  $('switch').hidden = true;
+  await scanner.stop();
+  cam = (cam + 1) % cams.length;
+  try { localStorage.setItem('cam', cams[cam].id); } catch {}
+  start();
+};
 start();
 </script>
 </body>
 </html>
-
