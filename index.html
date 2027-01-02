@@ -40,18 +40,25 @@ async function findCameras() {
   cam = Math.max(i, 0);
 }
 
-async function start() {
+async function start(attempt = 0) {
   $('result').hidden = $('again').hidden = true;
+  $('again').textContent = 'امسح منتجاً آخر';
   try {
     if (!cams.length) await findCameras();
     const video = { width: { ideal: 1280 }, height: { ideal: 720 } };
-    if (cams[cam]) video.deviceId = { exact: cams[cam].id };
+    if (cams[cam] && attempt < 2) video.deviceId = { exact: cams[cam].id };
     else video.facingMode = 'environment';
     await scanner.start({ facingMode: 'environment' },
       { fps: 15, qrbox: { width: 280, height: 160 }, videoConstraints: video }, onScan);
     $('switch').hidden = cams.length < 2;
   } catch {
-    show('تعذّر تشغيل الكاميرا. اسمح باستخدامها ثم أعد تحميل الصفحة.');
+    if (attempt < 3) {
+      await new Promise(done => setTimeout(done, 1000));
+      return start(attempt + 1);
+    }
+    show('تعذّر تشغيل الكاميرا. أغلق تطبيق الكاميرا واسمح للصفحة باستخدامها.');
+    $('again').textContent = 'أعد المحاولة';
+    $('again').hidden = false;
   }
 }
 
@@ -62,24 +69,50 @@ function show(name, price = '') {
 }
 
 let busy = false;
+// true = সাথে সাথে দেখাবে, পরে মিলিয়ে নেবে; false = প্রতিবার শীট থেকে আনবে
+const INSTANT = true;
+let items = {}, seq = 0;
+async function load() {
+  if (!INSTANT) return;
+  try {
+    const d = await (await fetch(API + '?all=1')).json();
+    if (d.items) items = d.items;
+  } catch {}
+}
 async function onScan(code) {
   if (busy) return;
   busy = true;
   $('switch').hidden = true;
   await scanner.stop();
-  show('جارٍ البحث…');
-  try {
-    const d = await (await fetch(API + '?code=' + encodeURIComponent(code))).json();
-    if (d.error) throw new Error(d.error);
-    d.found ? show(d.name, d.price) : show('المنتج غير موجود', code);
-  } catch {
-    show('حدث خطأ. حاول مرة أخرى.');
+  const mine = ++seq;
+  const key = code.trim().replace(/^0+/, '');
+  const saved = INSTANT ? items[key] : null;
+  const render = d => d.found ? show(d.name, d.price) : show('المنتج غير موجود', code);
+  const done = () => {
+    $('again').hidden = false;
+    busy = false;
+  };
+  if (saved) {
+    render(saved);
+    done();
+  } else {
+    show('جارٍ البحث…');
   }
-  $('again').hidden = false;
-  busy = false;
+  try {
+    const d = await (await fetch(API + '?code=' + encodeURIComponent(code), { cache: 'no-store' })).json();
+    if (d.error) throw new Error(d.error);
+    if (mine !== seq) return;
+    render(d);
+    if (d.found) items[key] = d;
+    else delete items[key];
+  } catch {
+    if (!saved) show('حدث خطأ. حاول مرة أخرى.');
+  }
+  if (!saved) done();
+  load();
 }
 
-$('again').onclick = start;
+$('again').onclick = () => { seq++; start(); };
 $('switch').onclick = async () => {
   $('switch').hidden = true;
   await scanner.stop();
@@ -87,6 +120,7 @@ $('switch').onclick = async () => {
   try { localStorage.setItem('cam', cams[cam].id); } catch {}
   start();
 };
+load();
 start();
 </script>
 </body>
